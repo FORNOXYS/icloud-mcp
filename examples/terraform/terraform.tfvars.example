@@ -1,0 +1,14 @@
+region = "ap-northeast-1"
+
+# The zone your calendar is in.
+default_timezone = "Asia/Taipei"
+
+# Your fork, to have its release workflow deploy on a v* tag.
+# github_repository = "your-name/icloud-mcp"
+
+# Set when the account already has GitHub's OIDC provider.
+# github_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+
+# Anthropic's published ranges, to refuse every other caller.
+# See https://platform.claude.com/docs/en/api/ip-addresses for the current list.
+# allowed_source_cidrs = ["160.79.104.0/21"]

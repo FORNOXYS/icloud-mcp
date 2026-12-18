@@ -1,0 +1,144 @@
+name: release
+
+# A version is released by pushing its tag: v0.3.1 for version 0.3.1 in
+# Cargo.toml. The tag is checked, the code is tested and built by ci.yml,
+# the build is deployed, and only then is the GitHub release published — so
+# a release that exists is a version that ran.
+#
+#   git tag v0.3.1 && git push origin v0.3.1
+#
+# Deployment needs three repository variables and no secret:
+#
+#   DEPLOY_ROLE_ARN  the IAM role to assume through GitHub's OIDC provider.
+#                    Leave it unset and a tag still builds and publishes a
+#                    release, and deploys nothing — which is what a fork does.
+#   AWS_REGION       where the function is. Default ap-northeast-1.
+#   FUNCTION_NAME    its name. Default icloud-mcp.
+#
+# examples/terraform creates the role, and trusts this repository's v* tags
+# and nothing else.
+on:
+  push:
+    tags: ["v*"]
+
+# Granted per job. Only deploy gets an OIDC token, and only publish may write.
+permissions:
+  contents: read
+
+# One release at a time, and never cancelled half way.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
+  FUNCTION_NAME: ${{ vars.FUNCTION_NAME || 'icloud-mcp' }}
+
+jobs:
+  # A tag can be put on any commit by anyone who may push one. These two
+  # checks are what make a tag mean "this reviewed version": it has to name
+  # the version the code says it is, and the commit has to be on main.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: the tag names the version in Cargo.toml
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+
+      - name: the tagged commit is on main
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main"
+            exit 1
+          fi
+
+  ci:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    if: vars.DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # required to obtain the OIDC token for AWS
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: function
+
+      - uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: update the function's code
+        run: |
+          set -euo pipefail
+          aws lambda update-function-code \
+            --function-name "$FUNCTION_NAME" \
+            --zip-file fileb://bootstrap.zip \
+            --query '[CodeSha256, LastModified]' --output text
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
+
+      # A request with no key must be refused with 401. That one answer shows
+      # the new code starts, reads its key from Parameter Store, and still
+      # guards the door. Anything else fails the release. The address is
+      # never printed: it is the one thing about the function not in this
+      # repository.
+      - name: check that it answers and refuses
+        run: |
+          set -euo pipefail
+          url=$(aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --query FunctionUrl --output text)
+          echo "::add-mask::$url"
+          for attempt in 1 2 3; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "${url}mcp" \
+              -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || true)
+            echo "attempt $attempt: $status"
+            [ "$status" = "401" ] && exit 0
+            sleep 3
+          done
+          echo "::error::expected 401 from a request with no key, got $status"
+          exit 1
+
+  # Runs when the build passed and the deployment either passed or was not
+  # asked for. A failed deployment publishes nothing.
+  publish:
+    needs: [ci, deploy]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # required to create the release
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: function
+
+      - name: publish the release with the build attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="icloud-mcp-${GITHUB_REF_NAME}-lambda-arm64.zip"
+          mv bootstrap.zip "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          gh release create "$GITHUB_REF_NAME" "$asset" "$asset.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

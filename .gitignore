@@ -6,3 +6,10 @@ target/
 
 # Local settings. .env.example is the committed template.
 .env
+
+# Terraform, in examples/terraform. The lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
