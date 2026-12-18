@@ -1,13 +1,14 @@
 [package]
 name = "icloud-caldav-mcp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.88"
-description = "A remote MCP server that reads and writes iCloud calendars over CalDAV, for AWS Lambda"
+rust-version = "1.98"
+description = "A remote MCP server for iCloud calendars (CalDAV) and mail (IMAP, read and draft only), for AWS Lambda"
 repository = "https://github.com/FORNOXYS/icloud-caldav-mcp"
 publish = false
 
 [dependencies]
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 aws-config = "1.15.0"
 aws-sdk-ssm = "1.143.0"
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
@@ -16,6 +17,8 @@ chrono-tz = "0.10.4"
 futures = "0.3.34"
 ipnet = "2.12.3"
 lambda_http = "1.3.3"
+mail-builder = "2"
+mail-parser = { version = "1", features = ["full_encoding"] }
 percent-encoding = "2.3.2"
 quick-xml = "0.42.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
@@ -26,9 +29,12 @@ serde_json = "1.0.157"
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio-rustls = "0.26"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter"] }
+utf7-imap = "0.3"
 uuid = { version = "1.29.3", features = ["v4"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 base64 = "0.23.1"

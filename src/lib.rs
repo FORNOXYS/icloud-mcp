@@ -1,11 +1,13 @@
-//! A remote MCP server that reads and writes one person's iCloud calendars
-//! over CalDAV. It keeps no data: every tool call goes to iCloud and back.
+//! A remote MCP server for one person's iCloud: it reads and writes their
+//! calendars over CalDAV, and reads their mail and leaves drafts over IMAP.
+//! It keeps no data: every tool call goes to iCloud and back.
 
 pub mod auth;
 pub mod caldav;
 pub mod config;
 pub mod event;
 pub mod ical;
+pub mod mail;
 pub mod mcp;
 pub mod time;
 pub mod xml;
@@ -21,6 +23,7 @@ use crate::{
     auth::Gate,
     caldav::{CalDav, CalDavError},
     config::{Config, Secrets},
+    mail::Mail,
     mcp::{CalendarServer, State},
 };
 
@@ -32,6 +35,7 @@ use crate::{
 pub fn app(config: &Config, secrets: Arc<Secrets>, public: bool) -> Result<Router, CalDavError> {
     let state = Arc::new(State {
         caldav: CalDav::new(config.caldav_url.clone(), secrets.clone())?,
+        mail: Mail::new(config.imap.clone(), secrets.clone()),
         default_timezone: config.default_timezone,
     });
 
