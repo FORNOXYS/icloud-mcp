@@ -1,0 +1,41 @@
+[package]
+name = "icloud-caldav-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A remote MCP server that reads and writes iCloud calendars over CalDAV, for AWS Lambda"
+repository = "https://github.com/FORNOXYS/icloud-caldav-mcp"
+publish = false
+
+[dependencies]
+aws-config = "1.15.0"
+aws-sdk-ssm = "1.143.0"
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
+futures = "0.3.34"
+ipnet = "2.12.3"
+lambda_http = "1.3.3"
+percent-encoding = "2.3.2"
+quick-xml = "0.42.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rmcp = { version = "3.16.0", features = ["server", "transport-streamable-http-server", "macros"] }
+rrule = "0.14.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+subtle = "2.6.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+base64 = "0.23.1"
+tower = { version = "0.5.3", features = ["util"] }
+
+# Cold start is the cost that shows: a smaller binary loads faster.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

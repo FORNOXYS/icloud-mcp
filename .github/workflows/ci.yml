@@ -1,0 +1,127 @@
+name: ci
+
+# Checks every pull request and every push to main. A push to main is also a
+# deployment, once the repository variable DEPLOY is "true".
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Granted per job. Only the deploy job gets an OIDC token.
+permissions:
+  contents: read
+
+# A newer push to a pull request makes the running check stale. A deployment
+# is never cancelled half way: runs on main queue instead.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  AWS_REGION: ap-northeast-1
+  FUNCTION_NAME: icloud-caldav-mcp
+  # Created in FORNOXYS/Infrastructure, workloads/icloud-caldav-mcp/prod. It
+  # can be assumed only by this repository's main branch.
+  DEPLOY_ROLE: arn:aws:iam::755729228846:role/icloud-caldav-mcp-deploy
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # rust-toolchain.toml names the toolchain; rustup installs it on first use.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-
+
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # The same artifact is built for a pull request as is deployed from main, so
+  # a change that cannot be cross-compiled fails before it is merged.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: lambda-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: lambda-${{ runner.os }}-
+
+      # cargo-lambda cross-compiles with Zig, which its Python package brings
+      # along. A virtual environment keeps both off the system Python.
+      - name: install cargo-lambda
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cargo-lambda"
+          "$RUNNER_TEMP/cargo-lambda/bin/pip" install --quiet cargo-lambda==1.9.2
+          echo "$RUNNER_TEMP/cargo-lambda/bin" >> "$GITHUB_PATH"
+
+      - name: build for Lambda on arm64
+        run: cargo lambda build --release --arm64 --locked --output-format zip
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: function
+          path: target/lambda/icloud-caldav-mcp/bootstrap.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    needs: [check, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # required to obtain the OIDC token for AWS
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: function
+
+      - uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: update the function's code
+        run: |
+          set -euo pipefail
+          aws lambda update-function-code \
+            --function-name "$FUNCTION_NAME" \
+            --zip-file fileb://bootstrap.zip \
+            --query '[CodeSha256, LastModified]' --output text
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
+
+      # A request with no key must be refused with 401. That one answer shows
+      # the new code starts, reads its key from Parameter Store, and still
+      # guards the door. Anything else fails the deployment.
+      - name: check that it answers and refuses
+        run: |
+          set -euo pipefail
+          url=$(aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --query FunctionUrl --output text)
+          for attempt in 1 2 3; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "${url}mcp" \
+              -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || true)
+            echo "attempt $attempt: $status"
+            [ "$status" = "401" ] && exit 0
+            sleep 3
+          done
+          echo "::error::expected 401 from a request with no key, got $status"
+          exit 1
