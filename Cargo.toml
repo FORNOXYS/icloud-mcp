@@ -1,10 +1,10 @@
 [package]
-name = "icloud-caldav-mcp"
-version = "0.2.0"
+name = "icloud-mcp"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.98"
 description = "A remote MCP server for iCloud calendars (CalDAV) and mail (IMAP, read and draft only), for AWS Lambda"
-repository = "https://github.com/FORNOXYS/icloud-caldav-mcp"
+repository = "https://github.com/FORNOXYS/icloud-mcp"
 publish = false
 
 [dependencies]

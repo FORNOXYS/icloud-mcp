@@ -17,7 +17,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use icloud_caldav_mcp::config::{Config, ImapEndpoint, Secrets};
+use icloud_mcp::config::{Config, ImapEndpoint, Secrets};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -201,7 +201,7 @@ impl Harness {
         };
         let secrets = Arc::new(Secrets::fixed(KEY, USER, PASSWORD).unwrap());
         Self {
-            app: icloud_caldav_mcp::app(&config, secrets, false).unwrap(),
+            app: icloud_mcp::app(&config, secrets, false).unwrap(),
             store,
         }
     }
@@ -307,7 +307,7 @@ async fn it_speaks_mcp_without_a_session() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let value: Value = serde_json::from_str(&body).expect("plain JSON, not an event stream");
-    assert_eq!(value["result"]["serverInfo"]["name"], "icloud-caldav-mcp");
+    assert_eq!(value["result"]["serverInfo"]["name"], "icloud-mcp");
 
     // No initialize first, no session id: each request stands alone.
     let (status, body) = harness

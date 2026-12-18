@@ -15,7 +15,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{StatusCode, header},
 };
-use icloud_caldav_mcp::config::{Config, ImapEndpoint, Secrets};
+use icloud_mcp::config::{Config, ImapEndpoint, Secrets};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -486,7 +486,7 @@ impl Harness {
             .unwrap()
             .with_mail_address(MAIL_ADDRESS);
         Self {
-            app: icloud_caldav_mcp::app(&config, Arc::new(secrets), false).unwrap(),
+            app: icloud_mcp::app(&config, Arc::new(secrets), false).unwrap(),
             server,
         }
     }

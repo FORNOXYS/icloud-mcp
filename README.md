@@ -1,4 +1,4 @@
-# icloud-caldav-mcp
+# icloud-mcp
 
 A remote [MCP](https://modelcontextprotocol.io) server for one person's iCloud. It lets Claude read and write their calendars, and read their mail and leave drafts. It runs as a single AWS Lambda function, talks to iCloud over CalDAV and IMAP, and stores nothing.
 
@@ -99,7 +99,7 @@ The tests need no network and no account. `tests/http.rs` runs the server agains
 
 ## Deployment
 
-The infrastructure is Terraform in [FORNOXYS/Infrastructure](https://github.com/FORNOXYS/Infrastructure), `workloads/icloud-caldav-mcp/prod/`: the function, its URL, its role, its log group, the key, and the role this repository deploys with. Terraform owns those and not the code.
+The infrastructure is Terraform in [FORNOXYS/Infrastructure](https://github.com/FORNOXYS/Infrastructure), `workloads/icloud-mcp/prod/`: the function, its URL, its role, its log group, the key, and the role this repository deploys with. Terraform owns those and not the code.
 
 The code is deployed from here. A push to `main` builds the function for arm64 and, when the repository variable `DEPLOY` is `true`, updates the function and checks that a request with no key gets a 401.
 
@@ -122,9 +122,9 @@ Three steps need a person. All use credentials for `FORNOXYS-prod` (`75572922884
    read -r  'APPLE_ID?Apple ID email: '
    read -rs 'APPLE_PW?App-specific password: '
    aws ssm put-parameter --region ap-northeast-1 --type SecureString --overwrite \
-     --name /icloud-caldav-mcp/prod/apple-id --value "$APPLE_ID"
+     --name /icloud-mcp/prod/apple-id --value "$APPLE_ID"
    aws ssm put-parameter --region ap-northeast-1 --type SecureString --overwrite \
-     --name /icloud-caldav-mcp/prod/app-password --value "$APPLE_PW"
+     --name /icloud-mcp/prod/app-password --value "$APPLE_PW"
    unset APPLE_ID APPLE_PW
    ```
 
@@ -133,7 +133,7 @@ Three steps need a person. All use credentials for `FORNOXYS-prod` (`75572922884
    ```bash
    read -r 'MAIL_ADDRESS?iCloud Mail address: '
    aws ssm put-parameter --region ap-northeast-1 --type SecureString --overwrite \
-     --name /icloud-caldav-mcp/prod/mail-address --value "$MAIL_ADDRESS"
+     --name /icloud-mcp/prod/mail-address --value "$MAIL_ADDRESS"
    unset MAIL_ADDRESS
    ```
 
@@ -148,7 +148,7 @@ Three steps need a person. All use credentials for `FORNOXYS-prod` (`75572922884
 
    ```bash
    aws ssm get-parameter --region ap-northeast-1 --with-decryption \
-     --name /icloud-caldav-mcp/prod/api-key --query Parameter.Value --output text | pbcopy
+     --name /icloud-mcp/prod/api-key --query Parameter.Value --output text | pbcopy
    ```
 
    Then, under the connector's tool permissions, set `update_event` and `delete_event` to always ask. In Auto mode a tool that merely needs approval can still run unasked.
@@ -174,7 +174,7 @@ Changing the key means raising `api_key_version` in the Terraform leaf, then rem
 | `CALDAV_URL` | `https://caldav.icloud.com/` | The CalDAV server. |
 | `IMAP_URL` | `imaps://imap.mail.me.com:993` | The IMAP server. `imap://` is accepted for a loopback address only. |
 | `ALLOWED_SOURCE_CIDRS` | unset | Comma-separated CIDRs. Set, any other source address gets a 403. Works on Lambda only. |
-| `LOG_FILTER` | `warn,icloud_caldav_mcp=info` | A `tracing` filter. Do not turn on `rmcp=trace` in production: it logs whole requests. |
+| `LOG_FILTER` | `warn,icloud_mcp=info` | A `tracing` filter. Do not turn on `rmcp=trace` in production: it logs whole requests. |
 | `PORT` | `8787` | The local port. Ignored on Lambda. |
 
 ## Layout
