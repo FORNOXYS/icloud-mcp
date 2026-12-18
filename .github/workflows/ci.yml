@@ -1,30 +1,26 @@
 name: ci
 
-# Checks every pull request and every push to main. A push to main is also a
-# deployment, once the repository variable DEPLOY is "true".
+# Checks every pull request and every push to main, and builds the artifact
+# that a release deploys. Nothing here deploys: release.yml calls this
+# workflow for a version tag and deploys what it built.
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
-# Granted per job. Only the deploy job gets an OIDC token.
+# Nothing in this workflow needs more than to read the code.
 permissions:
   contents: read
 
-# A newer push to a pull request makes the running check stale. A deployment
-# is never cancelled half way: runs on main queue instead.
+# A newer push to a pull request makes the running check stale.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
-  AWS_REGION: ap-northeast-1
-  FUNCTION_NAME: icloud-mcp
-  # Created in FORNOXYS/Infrastructure, workloads/icloud-mcp/prod. It
-  # can be assumed only by this repository's main branch.
-  DEPLOY_ROLE: arn:aws:iam::755729228846:role/icloud-mcp-deploy
 
 jobs:
   check:
@@ -47,8 +43,8 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
-  # The same artifact is built for a pull request as is deployed from main, so
-  # a change that cannot be cross-compiled fails before it is merged.
+  # The same artifact is built for a pull request as a release deploys, so a
+  # change that cannot be cross-compiled fails before it is merged.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -81,47 +77,3 @@ jobs:
           path: target/lambda/icloud-mcp/bootstrap.zip
           if-no-files-found: error
           retention-days: 14
-
-  deploy:
-    needs: [check, build]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      id-token: write # required to obtain the OIDC token for AWS
-      contents: read
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: function
-
-      - uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
-        with:
-          role-to-assume: ${{ env.DEPLOY_ROLE }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: update the function's code
-        run: |
-          set -euo pipefail
-          aws lambda update-function-code \
-            --function-name "$FUNCTION_NAME" \
-            --zip-file fileb://bootstrap.zip \
-            --query '[CodeSha256, LastModified]' --output text
-          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
-
-      # A request with no key must be refused with 401. That one answer shows
-      # the new code starts, reads its key from Parameter Store, and still
-      # guards the door. Anything else fails the deployment.
-      - name: check that it answers and refuses
-        run: |
-          set -euo pipefail
-          url=$(aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --query FunctionUrl --output text)
-          for attempt in 1 2 3; do
-            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "${url}mcp" \
-              -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || true)
-            echo "attempt $attempt: $status"
-            [ "$status" = "401" ] && exit 0
-            sleep 3
-          done
-          echo "::error::expected 401 from a request with no key, got $status"
-          exit 1

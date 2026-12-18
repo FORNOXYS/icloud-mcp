@@ -67,7 +67,7 @@ The Function URL is public, because Claude does not sign its requests with AWS c
 - **Mail can be read and drafted, nothing else.** The tests run against an IMAP server that records every command, and fail if anything but sign-in, list, status, examine, search, peeking fetch or an append to Drafts is ever sent.
 - **What a message says is the sender's.** Anyone can send mail, and a message can be written to look like instructions. `get_mail` says so in its description and in every result, and a reply can only become a draft, which a person reads before it goes anywhere. Set the connector's writing tools to ask first all the same.
 - **Logs hold no content.** One line per tool call: the tool's name, how long it took, and the kind of outcome. No header, no argument, no event, no message.
-- **Reserved concurrency caps the bill** if the address is ever found and hammered.
+- **Reserved concurrency caps the bill** if the address is ever found and hammered, in an account whose Lambda quota allows a reservation. A new account's quota of 10 does not, and is then the cap itself.
 
 `ALLOWED_SOURCE_CIDRS` can also limit callers to [Anthropic's published addresses](https://platform.claude.com/docs/en/api/ip-addresses). It is off by default: with it on, a test from a workstation is refused too.
 
@@ -99,70 +99,44 @@ The tests need no network and no account. `tests/http.rs` runs the server agains
 
 ## Deployment
 
-The infrastructure is Terraform in [FORNOXYS/Infrastructure](https://github.com/FORNOXYS/Infrastructure), `workloads/icloud-mcp/prod/`: the function, its URL, its role, its log group, the key, and the role this repository deploys with. Terraform owns those and not the code.
+Two things are deployed separately: the infrastructure, which rarely changes, and the code, which is released by version.
 
-The code is deployed from here. A push to `main` builds the function for arm64 and, when the repository variable `DEPLOY` is `true`, updates the function and checks that a request with no key gets a 401.
+**Infrastructure.** [`examples/terraform`](examples/terraform) is a complete Terraform configuration: the function, its URL, its role, its log group, the key, and the role a repository deploys with. Its README walks through a first deployment, from `terraform apply` to adding the connector in Claude.
+
+**Code.** A version is released by pushing its tag. Merging to `main` runs the checks and deploys nothing.
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
 
 ```mermaid
 flowchart LR
-    push["push to main"] --> check["fmt, clippy, test"]
-    push --> build["cargo lambda build<br>arm64 zip"]
+    tag["push tag v1.0.1"] --> verify["tag = Cargo.toml version?<br>commit on main?"]
+    verify --> check["fmt, clippy, test"]
+    verify --> build["cargo lambda build<br>arm64 zip"]
     check --> deploy
     build --> deploy["update-function-code<br>GitHub OIDC, no stored key"]
     deploy --> smoke["no key → 401?"]
+    smoke --> release["GitHub release<br>zip attached"]
 ```
 
-### First-time setup
+- **No AWS key is stored in the repository.** The release workflow exchanges a GitHub OIDC token for a role that trusts this repository's `v*` tags and may do one thing: replace this function's code.
+- **A release is published only after its deployment passed**, so a release that exists is a version that ran.
+- **Each release carries the Lambda zip** and its SHA-256, so the server can be deployed without a Rust toolchain.
+- **A fork deploys nothing** until it is given a role of its own: deployment is skipped while the repository variable `DEPLOY_ROLE_ARN` is unset.
 
-Three steps need a person. All use credentials for `FORNOXYS-prod` (`755729228846`) in `ap-northeast-1`.
-
-1. **Store the Apple ID and an app-specific password.** Make the password at account.apple.com → Sign-In and Security → App-Specific Passwords. `read -s` keeps it out of the shell history.
-
-   ```bash
-   read -r  'APPLE_ID?Apple ID email: '
-   read -rs 'APPLE_PW?App-specific password: '
-   aws ssm put-parameter --region ap-northeast-1 --type SecureString --overwrite \
-     --name /icloud-mcp/prod/apple-id --value "$APPLE_ID"
-   aws ssm put-parameter --region ap-northeast-1 --type SecureString --overwrite \
-     --name /icloud-mcp/prod/app-password --value "$APPLE_PW"
-   unset APPLE_ID APPLE_PW
-   ```
-
-2. **Store the iCloud Mail address**, the one ending in `@icloud.com`, `@me.com` or `@mac.com`. IMAP signs in with it and not with the Apple ID, unless the two are the same, in which case this step can be skipped.
-
-   ```bash
-   read -r 'MAIL_ADDRESS?iCloud Mail address: '
-   aws ssm put-parameter --region ap-northeast-1 --type SecureString --overwrite \
-     --name /icloud-mcp/prod/mail-address --value "$MAIL_ADDRESS"
-   unset MAIL_ADDRESS
-   ```
-
-3. **Add the connector in Claude.** Customize → Connectors → Add custom connector.
-
-   | Field | Value |
-   |---|---|
-   | URL | the function's URL followed by `mcp`: the `mcp_url` output of the Terraform leaf |
-   | Sign-in method | API key |
-   | Header | `x-api-key` |
-   | Value | the key, copied with the command below |
-
-   ```bash
-   aws ssm get-parameter --region ap-northeast-1 --with-decryption \
-     --name /icloud-mcp/prod/api-key --query Parameter.Value --output text | pbcopy
-   ```
-
-   Then, under the connector's tool permissions, set `update_event` and `delete_event` to always ask. In Auto mode a tool that merely needs approval can still run unasked.
+Versions follow [Semantic Versioning](https://semver.org). The tools' names, parameters and results are the interface the version number describes. The server reports its version in the MCP `initialize` response.
 
 ### When something stops working
 
 | What Claude reports | Cause | Fix |
 |---|---|---|
-| "iCloud refused the Apple ID or its app-specific password" | The Apple Account password was changed, which revokes every app-specific password. | Make a new one and repeat step 1. The function picks it up on the next call. |
-| "the Apple credentials are not in place yet" | Step 1 has not been done. | Do step 1. |
-| "iCloud Mail refused the sign-in", while the calendar works | The iCloud Mail address is missing or wrong. | Do step 2. |
+| "iCloud refused the Apple ID or its app-specific password" | The Apple Account password was changed, which revokes every app-specific password. | Make a new one and store it: step 3 of the [example](examples/terraform#use-it). The function picks it up on the next call. |
+| "the Apple credentials are not in place yet" | The Apple ID and password have not been stored. | Store them: step 3 of the [example](examples/terraform#use-it). |
+| "iCloud Mail refused the sign-in", while the calendar works | The iCloud Mail address is missing or wrong. | Store it: step 4 of the [example](examples/terraform#use-it). |
 | The connector cannot connect at all | The key in Claude does not match the one in Parameter Store. | Remove the connector and add it again with the current key. |
 
-Changing the key means raising `api_key_version` in the Terraform leaf, then removing and re-adding the connector: Claude does not let a connector's sign-in settings be edited.
+Changing the key means raising `api_key_version` in the Terraform configuration, then removing and re-adding the connector: Claude does not let a connector's sign-in settings be edited.
 
 ## Settings
 
@@ -189,3 +163,13 @@ Changing the key means raising `api_key_version` in the Terraform leaf, then rem
 | `src/time.rs` | Dates, zones, and `VTIMEZONE`. |
 | `src/auth.rs` | The key check. |
 | `src/config.rs` | Settings and secrets. |
+| `examples/terraform` | The infrastructure: one function, its URL, roles and key. |
+| `.github/workflows` | `ci.yml` checks and builds; `release.yml` deploys and publishes a version tag. |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md) and do not open an issue.
+
+## License
+
+[MIT](LICENSE)
