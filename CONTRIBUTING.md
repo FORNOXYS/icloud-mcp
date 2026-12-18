@@ -43,7 +43,7 @@ The tests need no network and no Apple account. `tests/http.rs` runs the server 
 - One change per pull request, on a branch from `main`.
 - Say what it changes and how you checked it. "Tests pass" is a check; so is "tried against Radicale" or "tried against my own iCloud account".
 - Comments and documentation are in English and say why, not what.
-- Pull requests are squash-merged, so the title becomes the commit message: a short sentence in the imperative, as in "Read iCloud Mail and leave drafts".
+- Pull requests are squash-merged, the only merge method the repository allows, so the title becomes the commit message: a short sentence in the imperative, as in "Read iCloud Mail and leave drafts".
 - A workflow run on a pull request from a fork waits for a maintainer to approve it. It has no access to AWS either way.
 
 ## Releases
