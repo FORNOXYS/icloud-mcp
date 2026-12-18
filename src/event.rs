@@ -521,7 +521,7 @@ pub fn build(
     calendar.push(Property::new(
         "PRODID",
         concat!(
-            "-//FORNOXYS//icloud-caldav-mcp ",
+            "-//FORNOXYS//icloud-mcp ",
             env!("CARGO_PKG_VERSION"),
             "//EN"
         ),

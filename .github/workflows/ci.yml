@@ -21,10 +21,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   AWS_REGION: ap-northeast-1
-  FUNCTION_NAME: icloud-caldav-mcp
-  # Created in FORNOXYS/Infrastructure, workloads/icloud-caldav-mcp/prod. It
+  FUNCTION_NAME: icloud-mcp
+  # Created in FORNOXYS/Infrastructure, workloads/icloud-mcp/prod. It
   # can be assumed only by this repository's main branch.
-  DEPLOY_ROLE: arn:aws:iam::755729228846:role/icloud-caldav-mcp-deploy
+  DEPLOY_ROLE: arn:aws:iam::755729228846:role/icloud-mcp-deploy
 
 jobs:
   check:
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: function
-          path: target/lambda/icloud-caldav-mcp/bootstrap.zip
+          path: target/lambda/icloud-mcp/bootstrap.zip
           if-no-files-found: error
           retention-days: 14
 

@@ -104,7 +104,7 @@ impl CalDav {
             // A redirect would be followed without this client checking
             // where it leads. Discovery is done by reading hrefs instead.
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("icloud-caldav-mcp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("icloud-mcp/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| CalDavError::Network(e.to_string()))?;
         Ok(Self {

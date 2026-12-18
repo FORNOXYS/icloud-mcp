@@ -1408,8 +1408,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "icloud-caldav-mcp"
-version = "0.2.0"
+name = "icloud-mcp"
+version = "0.3.0"
 dependencies = [
  "async-imap",
  "aws-config",
