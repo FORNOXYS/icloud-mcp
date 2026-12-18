@@ -125,7 +125,7 @@ flowchart LR
 - **Each release carries the Lambda zip** and its SHA-256, so the server can be deployed without a Rust toolchain.
 - **A fork deploys nothing** until it is given a role of its own: deployment is skipped while the repository variable `DEPLOY_ROLE_ARN` is unset.
 
-Versions follow [Semantic Versioning](https://semver.org). The tools' names, parameters and results are the interface the version number describes. The server reports its version in the MCP `initialize` response.
+Versions follow [Semantic Versioning](https://semver.org). [VERSIONING.md](VERSIONING.md) says what counts as a breaking change, how a version is released, and how to roll one back. The server reports its version in the MCP `initialize` response.
 
 ### When something stops working
 
@@ -168,7 +168,7 @@ Changing the key means raising `api_key_version` in the Terraform configuration,
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md) and do not open an issue.
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [VERSIONING.md](VERSIONING.md) for how versions are numbered and released. To report a vulnerability, see [SECURITY.md](SECURITY.md) and do not open an issue.
 
 ## License
 

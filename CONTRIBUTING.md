@@ -54,7 +54,9 @@ A maintainer releases by raising `version` in `Cargo.toml` on `main` and pushing
 git tag v1.0.1 && git push origin v1.0.1
 ```
 
-`release.yml` checks the tag against `Cargo.toml` and against `main`, tests and builds, deploys, and then publishes the GitHub release with the Lambda zip attached. Versions follow [Semantic Versioning](https://semver.org): the tools' names, parameters and results are what the version number is about.
+`release.yml` checks the tag against `Cargo.toml` and against `main`, tests and builds, deploys, and then publishes the GitHub release with the Lambda zip attached.
+
+[VERSIONING.md](VERSIONING.md) has the rest: which number a change raises, what the workflow refuses, and how to roll back. If your change is a breaking one by that document, say so in the pull request.
 
 ## Security
 
