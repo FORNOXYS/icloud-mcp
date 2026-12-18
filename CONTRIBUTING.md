@@ -16,6 +16,7 @@ Will not be merged:
 - Anything that logs a header, an argument, an event or a message.
 - A way to sign in with the Apple Account password instead of an app-specific one.
 - A second way past the API key.
+- **Multi-tenancy, or anything that turns this into a hosted service.** It is one person's server on their own account by design: it should never hold anyone else's Apple credentials. Apple offers no OAuth for iCloud calendars or mail, so a hosted version would have to store app-specific passwords for strangers.
 
 For anything else that changes what a tool does or adds a tool, open an issue first. A tool's name and parameters are the public interface: a change that breaks them needs a major version.
 
