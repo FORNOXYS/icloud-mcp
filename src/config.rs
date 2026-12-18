@@ -1,4 +1,4 @@
-//! Settings from the environment, and the three secrets.
+//! Settings from the environment, and the secrets.
 //!
 //! On Lambda the secrets come from SSM Parameter Store, under the prefix in
 //! `SSM_PARAMETER_PREFIX`. Without that variable they come from the
@@ -28,12 +28,53 @@ pub enum ConfigError {
     ParameterStore(String),
 }
 
+/// Where IMAP is spoken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImapEndpoint {
+    pub host: String,
+    pub port: u16,
+    /// Always true but for a server on this machine.
+    pub tls: bool,
+}
+
+impl ImapEndpoint {
+    /// `imaps://host[:port]`, or `imap://` with no TLS, which is accepted
+    /// only for a loopback address: it exists for tests, and a password must
+    /// never cross a network in the clear.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let url = Url::parse(value).map_err(|e| e.to_string())?;
+        let tls = match url.scheme() {
+            "imaps" => true,
+            "imap" => false,
+            other => return Err(format!("the scheme is '{other}', not imaps")),
+        };
+        let host = url
+            .host_str()
+            .ok_or("there is no host")?
+            .trim_matches(['[', ']'])
+            .to_string();
+        let loopback = host == "localhost"
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback());
+        if !tls && !loopback {
+            return Err("imap:// without TLS is only for a server on this machine".into());
+        }
+        Ok(Self {
+            host,
+            port: url.port().unwrap_or(if tls { 993 } else { 143 }),
+            tls,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// The zone a time with no offset is read in, and the one results are
     /// shown in.
     pub default_timezone: Tz,
     pub caldav_url: Url,
+    pub imap: ImapEndpoint,
     /// When not empty, a request from any other address is refused before
     /// its key is looked at.
     pub allowed_sources: Vec<IpNet>,
@@ -59,6 +100,12 @@ impl Config {
             reason: e.to_string(),
         })?;
 
+        let imap = env::var("IMAP_URL").unwrap_or_else(|_| "imaps://imap.mail.me.com:993".into());
+        let imap = ImapEndpoint::parse(imap.trim()).map_err(|reason| ConfigError::Invalid {
+            name: "IMAP_URL",
+            reason,
+        })?;
+
         let mut allowed_sources = Vec::new();
         for part in env::var("ALLOWED_SOURCE_CIDRS")
             .unwrap_or_default()
@@ -77,12 +124,13 @@ impl Config {
         Ok(Self {
             default_timezone,
             caldav_url,
+            imap,
             allowed_sources,
         })
     }
 }
 
-/// The Apple ID and its app-specific password.
+/// A name to sign in to iCloud with, and the app-specific password.
 #[derive(Clone)]
 pub struct Credentials {
     pub username: String,
@@ -109,6 +157,7 @@ pub struct Secrets {
     source: Source,
     api_key: String,
     apple: Mutex<Option<Credentials>>,
+    mail_address: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -152,6 +201,14 @@ impl Secrets {
         Ok(secrets)
     }
 
+    /// For tests: an iCloud Mail address that differs from the Apple
+    /// Account email, as it does for an account opened with another
+    /// provider's address.
+    pub fn with_mail_address(self, address: &str) -> Self {
+        *self.mail_address.lock().expect("lock") = Some(address.into());
+        self
+    }
+
     fn build(source: Source, api_key: String) -> Result<Self, ConfigError> {
         if api_key.len() < MIN_API_KEY_LENGTH {
             return Err(ConfigError::WeakApiKey);
@@ -160,6 +217,7 @@ impl Secrets {
             source,
             api_key,
             apple: Mutex::new(None),
+            mail_address: Mutex::new(None),
         })
     }
 
@@ -185,12 +243,43 @@ impl Secrets {
         Ok(credentials)
     }
 
+    /// What iCloud Mail is signed in to with: the iCloud Mail address and the
+    /// same app-specific password. IMAP does not take an Apple Account email
+    /// that is not itself an iCloud Mail address, so the address is stored
+    /// on its own; where it is not, the Apple Account email is tried.
+    pub async fn mail(&self) -> Result<Credentials, ConfigError> {
+        let apple = self.apple().await?;
+        if let Some(address) = self.mail_address.lock().expect("lock").clone() {
+            return Ok(Credentials {
+                username: address,
+                password: apple.password,
+            });
+        }
+        let stored = match &self.source {
+            Source::Environment => env_secret("ICLOUD_MAIL_ADDRESS").ok(),
+            Source::ParameterStore { client, prefix } => {
+                match parameter(client, &format!("{prefix}/mail-address")).await {
+                    Ok(address) => Some(address),
+                    Err(ConfigError::ParameterMissing(_)) => None,
+                    Err(other) => return Err(other),
+                }
+            }
+        };
+        let address = stored.unwrap_or_else(|| apple.username.clone());
+        *self.mail_address.lock().expect("lock") = Some(address.clone());
+        Ok(Credentials {
+            username: address,
+            password: apple.password,
+        })
+    }
+
     /// Drops the cached Apple credentials, so the next call reads them
     /// again. Called when iCloud refuses them: a new password put in
     /// Parameter Store then works without a redeploy.
     pub fn forget_apple(&self) {
         if matches!(self.source, Source::ParameterStore { .. }) {
             *self.apple.lock().expect("lock") = None;
+            *self.mail_address.lock().expect("lock") = None;
         }
     }
 }
@@ -225,4 +314,31 @@ async fn parameter(client: &aws_sdk_ssm::Client, name: &str) -> Result<String, C
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .ok_or_else(|| ConfigError::ParameterMissing(name.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imap_is_tls_everywhere_but_on_this_machine() {
+        assert_eq!(
+            ImapEndpoint::parse("imaps://imap.mail.me.com").unwrap(),
+            ImapEndpoint {
+                host: "imap.mail.me.com".into(),
+                port: 993,
+                tls: true
+            }
+        );
+        assert_eq!(
+            ImapEndpoint::parse("imap://127.0.0.1:1143").unwrap(),
+            ImapEndpoint {
+                host: "127.0.0.1".into(),
+                port: 1143,
+                tls: false
+            }
+        );
+        assert!(ImapEndpoint::parse("imap://imap.mail.me.com").is_err());
+        assert!(ImapEndpoint::parse("https://imap.mail.me.com").is_err());
+    }
 }

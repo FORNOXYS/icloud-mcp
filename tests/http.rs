@@ -17,7 +17,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use icloud_caldav_mcp::config::{Config, Secrets};
+use icloud_caldav_mcp::config::{Config, ImapEndpoint, Secrets};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -195,6 +195,8 @@ impl Harness {
         let config = Config {
             default_timezone: chrono_tz::Asia::Taipei,
             caldav_url: format!("http://{address}/").parse().unwrap(),
+            // Nothing listens here: these tests never touch mail.
+            imap: ImapEndpoint::parse("imap://127.0.0.1:9").unwrap(),
             allowed_sources: allowed_sources.iter().map(|s| s.parse().unwrap()).collect(),
         };
         let secrets = Arc::new(Secrets::fixed(KEY, USER, PASSWORD).unwrap());
@@ -320,13 +322,29 @@ async fn it_speaks_mcp_without_a_session() {
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].as_bool()
     };
-    assert_eq!(tools.len(), 6);
-    for read in ["list_calendars", "list_events", "get_event"] {
+    assert_eq!(tools.len(), 10);
+    for read in [
+        "list_calendars",
+        "list_events",
+        "get_event",
+        "list_mailboxes",
+        "search_mail",
+        "get_mail",
+    ] {
         assert_eq!(hint(read, "readOnlyHint"), Some(true), "{read}");
     }
     assert_eq!(hint("create_event", "readOnlyHint"), Some(false));
     assert_eq!(hint("delete_event", "destructiveHint"), Some(true));
     assert_eq!(hint("update_event", "destructiveHint"), Some(true));
+    // A draft is a write, but it removes and replaces nothing.
+    assert_eq!(hint("create_mail_draft", "readOnlyHint"), Some(false));
+    assert_eq!(hint("create_mail_draft", "destructiveHint"), Some(false));
+    // Nothing that sends, moves, flags or deletes mail exists at all.
+    for name in tools.iter().filter_map(|tool| tool["name"].as_str()) {
+        for verb in ["send", "delete_mail", "move", "flag", "mark"] {
+            assert!(!name.contains(verb), "{name}");
+        }
+    }
 }
 
 #[tokio::test]
