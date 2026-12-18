@@ -110,7 +110,7 @@ Two steps need a person. Both use credentials for `FORNOXYS-prod` (`755729228846
 
    | Field | Value |
    |---|---|
-   | URL | the function's URL followed by `mcp`, from `terraform output function_url` |
+   | URL | the function's URL followed by `mcp`: the `mcp_url` output of the Terraform leaf |
    | Sign-in method | API key |
    | Header | `x-api-key` |
    | Value | the key, copied with the command below |
