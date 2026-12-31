@@ -198,6 +198,7 @@ impl Harness {
             // Nothing listens here: these tests never touch mail.
             imap: ImapEndpoint::parse("imap://127.0.0.1:9").unwrap(),
             allowed_sources: allowed_sources.iter().map(|s| s.parse().unwrap()).collect(),
+            access: None,
         };
         let secrets = Arc::new(Secrets::fixed(KEY, USER, PASSWORD).unwrap());
         Self {

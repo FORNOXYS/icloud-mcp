@@ -10,8 +10,10 @@ use chrono_tz::Tz;
 use ipnet::IpNet;
 use reqwest::Url;
 
-/// A key shorter than this is refused at start. The key is the only thing
-/// between the internet and the calendar.
+use crate::access::AccessConfig;
+
+/// A key shorter than this is refused at start. Without Access in front, the
+/// key is the only thing between the internet and the calendar.
 const MIN_API_KEY_LENGTH: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +24,8 @@ pub enum ConfigError {
     Invalid { name: &'static str, reason: String },
     #[error("the API key must be at least {MIN_API_KEY_LENGTH} characters")]
     WeakApiKey,
+    #[error("{0} is not set, and signing in through Access needs all three of its settings")]
+    PartialAccess(&'static str),
     #[error("the parameter {0} does not exist in Parameter Store")]
     ParameterMissing(String),
     #[error("Parameter Store could not be read: {0}")]
@@ -78,6 +82,9 @@ pub struct Config {
     /// When not empty, a request from any other address is refused before
     /// its key is looked at.
     pub allowed_sources: Vec<IpNet>,
+    /// When set, people sign in through Cloudflare Access and the API key is
+    /// neither read nor accepted.
+    pub access: Option<AccessConfig>,
 }
 
 impl Config {
@@ -121,13 +128,67 @@ impl Config {
             })?);
         }
 
+        let setting = |name| env::var(name).unwrap_or_default();
+        let access = access_config(
+            &setting("ACCESS_TEAM_DOMAIN"),
+            &setting("ACCESS_AUD"),
+            &setting("ACCESS_EMAIL"),
+        )?;
+
         Ok(Self {
             default_timezone,
             caldav_url,
             imap,
             allowed_sources,
+            access,
         })
     }
+}
+
+/// The three settings that turn Access on, or none of them. Some of them is a
+/// mistake, and starting anyway would mean guessing which way in was meant.
+fn access_config(
+    team_domain: &str,
+    audience: &str,
+    email: &str,
+) -> Result<Option<AccessConfig>, ConfigError> {
+    let settings = [
+        ("ACCESS_TEAM_DOMAIN", team_domain.trim()),
+        ("ACCESS_AUD", audience.trim()),
+        ("ACCESS_EMAIL", email.trim()),
+    ];
+    if settings.iter().all(|(_, value)| value.is_empty()) {
+        return Ok(None);
+    }
+    if let Some((name, _)) = settings.iter().find(|(_, value)| value.is_empty()) {
+        return Err(ConfigError::PartialAccess(name));
+    }
+    let [(_, team_domain), (_, audience), (_, email)] = settings;
+
+    // The keys that decide who gets in are read from this host, so it has to
+    // be one of Cloudflare's and nothing that merely looks like it.
+    let team = team_domain
+        .strip_suffix(".cloudflareaccess.com")
+        .unwrap_or_default();
+    if team.is_empty() || !team.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(ConfigError::Invalid {
+            name: "ACCESS_TEAM_DOMAIN",
+            reason: "it is not of the form <team>.cloudflareaccess.com".into(),
+        });
+    }
+    let issuer = format!("https://{team_domain}");
+    let keys_url = Url::parse(&format!("{issuer}/cdn-cgi/access/certs")).map_err(|e| {
+        ConfigError::Invalid {
+            name: "ACCESS_TEAM_DOMAIN",
+            reason: e.to_string(),
+        }
+    })?;
+    Ok(Some(AccessConfig {
+        issuer,
+        keys_url,
+        audience: audience.into(),
+        email: email.into(),
+    }))
 }
 
 /// A name to sign in to iCloud with, and the app-specific password.
@@ -155,7 +216,7 @@ enum Source {
 
 pub struct Secrets {
     source: Source,
-    api_key: String,
+    api_key: Option<String>,
     apple: Mutex<Option<Credentials>>,
     mail_address: Mutex<Option<String>>,
 }
@@ -167,11 +228,12 @@ impl std::fmt::Debug for Secrets {
 }
 
 impl Secrets {
-    /// Reads the API key now, because nothing can be served without it. The
-    /// Apple credentials are read on first use: they are put in place by
+    /// Reads the API key now if it is what lets people in, because then
+    /// nothing can be served without it. With Access in front it is not read
+    /// at all, and need not exist. The Apple credentials are read on first use: they are put in place by
     /// hand, and the server should start, and say what is missing, before
     /// that has happened.
-    pub async fn load() -> Result<Self, ConfigError> {
+    pub async fn load(with_api_key: bool) -> Result<Self, ConfigError> {
         let source = match env::var("SSM_PARAMETER_PREFIX") {
             Ok(prefix) if !prefix.trim().is_empty() => {
                 let aws = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
@@ -183,9 +245,10 @@ impl Secrets {
             _ => Source::Environment,
         };
         let api_key = match &source {
-            Source::Environment => env_secret("MCP_API_KEY")?,
+            _ if !with_api_key => None,
+            Source::Environment => Some(env_secret("MCP_API_KEY")?),
             Source::ParameterStore { client, prefix } => {
-                parameter(client, &format!("{prefix}/api-key")).await?
+                Some(parameter(client, &format!("{prefix}/api-key")).await?)
             }
         };
         Self::build(source, api_key)
@@ -193,7 +256,7 @@ impl Secrets {
 
     /// Fixed values, for tests.
     pub fn fixed(api_key: &str, username: &str, password: &str) -> Result<Self, ConfigError> {
-        let secrets = Self::build(Source::Environment, api_key.to_string())?;
+        let secrets = Self::build(Source::Environment, Some(api_key.to_string()))?;
         *secrets.apple.lock().expect("lock") = Some(Credentials {
             username: username.into(),
             password: password.into(),
@@ -209,8 +272,11 @@ impl Secrets {
         self
     }
 
-    fn build(source: Source, api_key: String) -> Result<Self, ConfigError> {
-        if api_key.len() < MIN_API_KEY_LENGTH {
+    fn build(source: Source, api_key: Option<String>) -> Result<Self, ConfigError> {
+        if api_key
+            .as_ref()
+            .is_some_and(|key| key.len() < MIN_API_KEY_LENGTH)
+        {
             return Err(ConfigError::WeakApiKey);
         }
         Ok(Self {
@@ -221,8 +287,8 @@ impl Secrets {
         })
     }
 
-    pub fn api_key(&self) -> &str {
-        &self.api_key
+    pub fn api_key(&self) -> Option<&str> {
+        self.api_key.as_deref()
     }
 
     pub async fn apple(&self) -> Result<Credentials, ConfigError> {
@@ -319,6 +385,53 @@ async fn parameter(client: &aws_sdk_ssm::Client, name: &str) -> Result<String, C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_is_all_three_settings_or_none() {
+        let team = "example.cloudflareaccess.com";
+        assert!(access_config("", " ", "").unwrap().is_none());
+
+        let access = access_config(team, "aud", " me@example.com ")
+            .unwrap()
+            .unwrap();
+        assert_eq!(access.issuer, "https://example.cloudflareaccess.com");
+        assert_eq!(
+            access.keys_url.as_str(),
+            "https://example.cloudflareaccess.com/cdn-cgi/access/certs"
+        );
+        assert_eq!(access.email, "me@example.com");
+
+        for (team, audience, email, missing) in [
+            ("", "aud", "me@example.com", "ACCESS_TEAM_DOMAIN"),
+            (team, "", "me@example.com", "ACCESS_AUD"),
+            (team, "aud", " ", "ACCESS_EMAIL"),
+        ] {
+            let error = access_config(team, audience, email).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::PartialAccess(name) if name == missing),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn keys_are_read_only_from_cloudflare() {
+        for team in [
+            "example.com",
+            ".cloudflareaccess.com",
+            "https://example.cloudflareaccess.com",
+            "evil.example/.cloudflareaccess.com",
+            "evil.example#.cloudflareaccess.com",
+            "example.cloudflareaccess.com.evil.example",
+            "example.cloudflareaccess.com/",
+        ] {
+            let result = access_config(team, "aud", "me@example.com");
+            assert!(
+                matches!(result, Err(ConfigError::Invalid { .. })),
+                "{team} was accepted"
+            );
+        }
+    }
 
     #[test]
     fn imap_is_tls_everywhere_but_on_this_machine() {

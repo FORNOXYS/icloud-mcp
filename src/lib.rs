@@ -2,6 +2,7 @@
 //! calendars over CalDAV, and reads their mail and leaves drafts over IMAP.
 //! It keeps no data: every tool call goes to iCloud and back.
 
+pub mod access;
 pub mod auth;
 pub mod caldav;
 pub mod config;
@@ -20,7 +21,8 @@ use rmcp::transport::streamable_http_server::{
 };
 
 use crate::{
-    auth::Gate,
+    access::Access,
+    auth::{Door, Gate},
     caldav::{CalDav, CalDavError},
     config::{Config, Secrets},
     mail::Mail,
@@ -55,8 +57,14 @@ pub fn app(config: &Config, secrets: Arc<Secrets>, public: bool) -> Result<Route
         transport,
     );
 
+    let door = match &config.access {
+        Some(access) => Door::Access(Box::new(
+            Access::new(access.clone()).map_err(|e| CalDavError::Network(e.to_string()))?,
+        )),
+        None => Door::Key(secrets),
+    };
     let gate = Arc::new(Gate {
-        secrets,
+        door,
         allowed_sources: config.allowed_sources.clone(),
     });
     Ok(Router::new()

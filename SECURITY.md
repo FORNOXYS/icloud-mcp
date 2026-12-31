@@ -13,6 +13,7 @@ You should have an answer within a week. Fixes are released as a new version; th
 ## What counts
 
 - Getting any answer other than 401 without the API key, or learning anything about the key from how the server answers.
+- With Cloudflare Access on: getting past the gate without an assertion that Access signed for this application and the configured address, or with the API key. A 503 while Cloudflare's signing keys cannot be read is intended.
 - Making the server send the Apple credentials, or any request carrying them, to a host other than iCloud's.
 - Making it send, move, flag or delete mail, or change a calendar other than through the documented tools.
 - Reaching another calendar, event or mailbox through a crafted id.
@@ -21,5 +22,5 @@ You should have an answer within a week. Fixes are released as a new version; th
 ## What does not
 
 - **Instructions inside a message or an event.** Anyone can send mail, and a message can be written to look like instructions to Claude. The server marks that content as the sender's and cannot send anything itself, but what a model does with text it has read is outside this server. Set the connector's writing tools to ask first.
-- The function's address being public. It is meant to be; the key is the gate.
+- The function's address being public. It is meant to be; the key, or the Access assertion, is the gate.
 - A vulnerability in a deployment that changed the code or the example Terraform. Report it if the unchanged version has it too.

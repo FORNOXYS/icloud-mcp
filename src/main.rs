@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     let config = Config::from_env()?;
-    let secrets = Arc::new(Secrets::load().await?);
+    let secrets = Arc::new(Secrets::load(config.access.is_none()).await?);
     let app = icloud_mcp::app(&config, secrets, on_lambda)?;
 
     if on_lambda {
