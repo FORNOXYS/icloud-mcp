@@ -15,7 +15,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{StatusCode, header},
 };
-use icloud_mcp::config::{Config, ImapEndpoint, Secrets};
+use icloud_mcp::config::{Config, ImapEndpoint, Secrets, SignIn};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -481,7 +481,7 @@ impl Harness {
             caldav_url: "http://127.0.0.1:9/".parse().unwrap(),
             imap: ImapEndpoint::parse(&format!("imap://127.0.0.1:{port}")).unwrap(),
             allowed_sources: Vec::new(),
-            access: None,
+            sign_in: SignIn::Key,
         };
         let secrets = Secrets::fixed(KEY, APPLE_ID, password)
             .unwrap()

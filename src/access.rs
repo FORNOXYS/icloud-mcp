@@ -75,7 +75,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        config::{Config, ImapEndpoint, Secrets},
+        config::{Config, ImapEndpoint, Secrets, SignIn},
         jwt::testing::{
             FIRST, Publisher, SECOND, base64, now, published, sign, sign_with_header, with,
         },
@@ -278,7 +278,7 @@ mod tests {
             caldav_url: "http://127.0.0.1:9/".parse().unwrap(),
             imap: ImapEndpoint::parse("imap://127.0.0.1:9").unwrap(),
             allowed_sources: vec![],
-            access: Some(access),
+            sign_in: SignIn::Access(access),
         };
         // A key is there to be found, and must not work.
         let secrets = Arc::new(Secrets::fixed(KEY, EMAIL, "abcd-efgh-ijkl-mnop").unwrap());

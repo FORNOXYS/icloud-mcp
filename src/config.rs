@@ -10,10 +10,11 @@ use chrono_tz::Tz;
 use ipnet::IpNet;
 use reqwest::Url;
 
-use crate::access::AccessConfig;
+use crate::{access::AccessConfig, cognito::CognitoConfig};
 
-/// A key shorter than this is refused at start. Without Access in front, the
-/// key is the only thing between the internet and the calendar.
+/// A key shorter than this is refused at start. Where it is
+/// what lets people in, it is the only thing between the internet and the
+/// calendar.
 const MIN_API_KEY_LENGTH: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +27,10 @@ pub enum ConfigError {
     WeakApiKey,
     #[error("{0} is not set, and signing in through Access needs all three of its settings")]
     PartialAccess(&'static str),
+    #[error("{0} is not set, and signing in through Cognito needs all four of its settings")]
+    PartialCognito(&'static str),
+    #[error("both the ACCESS_ and the COGNITO_ settings are set, and a server has one way in")]
+    TwoWaysIn,
     #[error("the parameter {0} does not exist in Parameter Store")]
     ParameterMissing(String),
     #[error("Parameter Store could not be read: {0}")]
@@ -72,6 +77,16 @@ impl ImapEndpoint {
     }
 }
 
+/// How people are let in. One of these, never two.
+#[derive(Debug, Clone)]
+pub enum SignIn {
+    Key,
+    /// The API key is neither read nor accepted.
+    Access(AccessConfig),
+    /// Nor here.
+    Cognito(CognitoConfig),
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// The zone a time with no offset is read in, and the one results are
@@ -82,9 +97,7 @@ pub struct Config {
     /// When not empty, a request from any other address is refused before
     /// its key is looked at.
     pub allowed_sources: Vec<IpNet>,
-    /// When set, people sign in through Cloudflare Access and the API key is
-    /// neither read nor accepted.
-    pub access: Option<AccessConfig>,
+    pub sign_in: SignIn,
 }
 
 impl Config {
@@ -128,21 +141,103 @@ impl Config {
             })?);
         }
 
-        let setting = |name| env::var(name).unwrap_or_default();
-        let access = access_config(
-            &setting("ACCESS_TEAM_DOMAIN"),
-            &setting("ACCESS_AUD"),
-            &setting("ACCESS_EMAIL"),
-        )?;
+        let sign_in = sign_in(|name| env::var(name).unwrap_or_default())?;
 
         Ok(Self {
             default_timezone,
             caldav_url,
             imap,
             allowed_sources,
-            access,
+            sign_in,
         })
     }
+}
+
+/// Which way in the settings ask for. Two of them is a mistake, and choosing
+/// one would leave the other believed to be in force.
+fn sign_in(setting: impl Fn(&'static str) -> String) -> Result<SignIn, ConfigError> {
+    let access = access_config(
+        &setting("ACCESS_TEAM_DOMAIN"),
+        &setting("ACCESS_AUD"),
+        &setting("ACCESS_EMAIL"),
+    )?;
+    match (access, cognito_config(setting)?) {
+        (None, None) => Ok(SignIn::Key),
+        (Some(access), None) => Ok(SignIn::Access(access)),
+        (None, Some(cognito)) => Ok(SignIn::Cognito(cognito)),
+        (Some(_), Some(_)) => Err(ConfigError::TwoWaysIn),
+    }
+}
+
+/// The four settings that turn Cognito on, or none of them.
+fn cognito_config(
+    setting: impl Fn(&'static str) -> String,
+) -> Result<Option<CognitoConfig>, ConfigError> {
+    let settings = [
+        "COGNITO_USER_POOL_ID",
+        "COGNITO_DOMAIN",
+        "COGNITO_CLIENT_ID",
+        "COGNITO_SUB",
+    ]
+    .map(|name| (name, setting(name).trim().to_string()));
+    if settings.iter().all(|(_, value)| value.is_empty()) {
+        return Ok(None);
+    }
+    if let Some((name, _)) = settings.iter().find(|(_, value)| value.is_empty()) {
+        return Err(ConfigError::PartialCognito(name));
+    }
+    let [(_, pool), (_, domain), (_, client_id), (_, sub)] = settings;
+    let invalid = |name, reason: &str| ConfigError::Invalid {
+        name,
+        reason: reason.into(),
+    };
+    let is_label = |value: &str| {
+        !value.is_empty()
+            && value
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let is_id = |value: &str| !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric());
+
+    // The keys that decide who gets in are read from a host named by the
+    // pool's Region, so nothing in the id may lead anywhere but to Amazon.
+    let region = pool
+        .split_once('_')
+        .filter(|(region, id)| is_label(region) && is_id(id))
+        .map(|(region, _)| region)
+        .ok_or_else(|| {
+            invalid(
+                "COGNITO_USER_POOL_ID",
+                "it is not of the form <region>_<id>",
+            )
+        })?;
+    // Claude is sent here to sign in, and sends its codes here.
+    if !domain
+        .strip_suffix(&format!(".auth.{region}.amazoncognito.com"))
+        .is_some_and(is_label)
+    {
+        return Err(invalid(
+            "COGNITO_DOMAIN",
+            "it is not of the form <prefix>.auth.<the pool's region>.amazoncognito.com",
+        ));
+    }
+    if !is_id(&client_id) {
+        return Err(invalid(
+            "COGNITO_CLIENT_ID",
+            "it has something other than letters and digits in it",
+        ));
+    }
+
+    let issuer = format!("https://cognito-idp.{region}.amazonaws.com/{pool}");
+    let keys_url = Url::parse(&format!("{issuer}/.well-known/jwks.json"))
+        .map_err(|e| invalid("COGNITO_USER_POOL_ID", &e.to_string()))?;
+    Ok(Some(CognitoConfig {
+        issuer,
+        keys_url,
+        domain,
+        client_id,
+        sub,
+    }))
 }
 
 /// The three settings that turn Access on, or none of them. Some of them is a
@@ -229,10 +324,10 @@ impl std::fmt::Debug for Secrets {
 
 impl Secrets {
     /// Reads the API key now if it is what lets people in, because then
-    /// nothing can be served without it. With Access in front it is not read
-    /// at all, and need not exist. The Apple credentials are read on first use: they are put in place by
-    /// hand, and the server should start, and say what is missing, before
-    /// that has happened.
+    /// nothing can be served without it. Where people sign in it is not read
+    /// at all, and need not exist. The Apple credentials are read on first
+    /// use: they are put in place by hand, and the server should start, and
+    /// say what is missing, before that has happened.
     pub async fn load(with_api_key: bool) -> Result<Self, ConfigError> {
         let source = match env::var("SSM_PARAMETER_PREFIX") {
             Ok(prefix) if !prefix.trim().is_empty() => {
@@ -429,6 +524,96 @@ mod tests {
             assert!(
                 matches!(result, Err(ConfigError::Invalid { .. })),
                 "{team} was accepted"
+            );
+        }
+    }
+
+    const POOL: &str = "ap-northeast-1_AbCdEf123";
+    const DOMAIN: &str = "example.auth.ap-northeast-1.amazoncognito.com";
+    const SUB: &str = "11111111-2222-3333-4444-555555555555";
+
+    /// `sign_in` with these settings and no others.
+    fn with(settings: &[(&str, &str)]) -> Result<SignIn, ConfigError> {
+        sign_in(|name| {
+            settings
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_default()
+        })
+    }
+
+    fn cognito() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("COGNITO_USER_POOL_ID", POOL),
+            ("COGNITO_DOMAIN", DOMAIN),
+            ("COGNITO_CLIENT_ID", "exampleclientid"),
+            ("COGNITO_SUB", SUB),
+        ]
+    }
+
+    #[test]
+    fn cognito_is_all_four_settings_or_none() {
+        assert!(matches!(with(&[]), Ok(SignIn::Key)));
+        let Ok(SignIn::Cognito(config)) = with(&cognito()) else {
+            panic!("not Cognito")
+        };
+        let issuer = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_AbCdEf123";
+        assert_eq!(config.issuer, issuer);
+        assert_eq!(
+            config.keys_url.as_str(),
+            format!("{issuer}/.well-known/jwks.json")
+        );
+        assert_eq!((config.domain.as_str(), config.sub.as_str()), (DOMAIN, SUB));
+        for n in 0..4 {
+            let mut settings = cognito();
+            let (missing, _) = settings.remove(n);
+            assert!(
+                matches!(with(&settings), Err(ConfigError::PartialCognito(name)) if name == missing)
+            );
+        }
+    }
+
+    #[test]
+    fn a_server_has_one_way_in() {
+        let mut settings = cognito();
+        settings.extend([
+            ("ACCESS_TEAM_DOMAIN", "example.cloudflareaccess.com"),
+            ("ACCESS_AUD", "aud"),
+            ("ACCESS_EMAIL", "me@example.com"),
+        ]);
+        assert!(matches!(with(&settings), Err(ConfigError::TwoWaysIn)));
+    }
+
+    #[test]
+    fn cognito_is_only_ever_amazons() {
+        for (name, value) in [
+            ("COGNITO_USER_POOL_ID", "evil.example/_a"),
+            ("COGNITO_USER_POOL_ID", "ap-northeast-1_"),
+            ("COGNITO_USER_POOL_ID", "ap-northeast-1_a/b"),
+            ("COGNITO_USER_POOL_ID", "AbCdEf123"),
+            (
+                "COGNITO_DOMAIN",
+                "https://example.auth.ap-northeast-1.amazoncognito.com",
+            ),
+            // Not the pool's Region.
+            ("COGNITO_DOMAIN", "example.auth.us-east-1.amazoncognito.com"),
+            (
+                "COGNITO_DOMAIN",
+                "evil.example/.auth.ap-northeast-1.amazoncognito.com",
+            ),
+            ("COGNITO_DOMAIN", ".auth.ap-northeast-1.amazoncognito.com"),
+            (
+                "COGNITO_DOMAIN",
+                "example.auth.ap-northeast-1.amazoncognito.com.evil.example",
+            ),
+            ("COGNITO_CLIENT_ID", "not an id"),
+        ] {
+            let mut settings = cognito();
+            settings.iter_mut().find(|(n, _)| *n == name).unwrap().1 = value;
+            assert!(
+                matches!(with(&settings), Err(ConfigError::Invalid { name: n, .. }) if n == name),
+                "{name}={value} was accepted"
             );
         }
     }
