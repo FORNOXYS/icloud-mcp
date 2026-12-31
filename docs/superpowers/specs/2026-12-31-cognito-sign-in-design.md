@@ -65,4 +65,4 @@ The owner signs in through Cloudflare Access today, or can: Claude â†’ Access â†
 ## Not verified
 
 - That Claude and Cognito complete a real sign-in and refresh with this. It is the main risk, so it is tried on a separate test function before the real one is switched.
-- The Cognito rules here were read in search extracts of AWS's documentation, not on the pages themselves.
+- That a token carries `aud` when `openid` is the only scope. AWS's pages say that any https URL can be given as `resource`, that it needs managed login, and that a refreshed token keeps its `aud`; their one example also asks for a custom scope, and they do not say whether that is needed. If it is, `bad_token` right after a good sign-in is how it shows.

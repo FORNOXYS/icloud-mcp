@@ -12,8 +12,9 @@ You should have an answer within a week. Fixes are released as a new version; th
 
 ## What counts
 
-- Getting any answer other than 401 without the API key, or learning anything about the key from how the server answers.
+- With a key: getting any answer other than 401 without it, or learning anything about the key from how the server answers.
 - With Cloudflare Access on: getting past the gate without an assertion that Access signed for this application and the configured address, or with the API key. A 503 while Cloudflare's signing keys cannot be read is intended.
+- With Amazon Cognito on: getting past the gate without an access token that the configured pool gave Claude's client, for the configured user and for this server's own URL, or with the API key. Making the server take its address from anything the caller writes counts too. The two documents under `/.well-known/` are meant to be public, and a 503 while Cognito's signing keys cannot be read is intended.
 - Making the server send the Apple credentials, or any request carrying them, to a host other than iCloud's.
 - Making it send, move, flag or delete mail, or change a calendar other than through the documented tools.
 - Reaching another calendar, event or mailbox through a crafted id.
@@ -22,5 +23,5 @@ You should have an answer within a week. Fixes are released as a new version; th
 ## What does not
 
 - **Instructions inside a message or an event.** Anyone can send mail, and a message can be written to look like instructions to Claude. The server marks that content as the sender's and cannot send anything itself, but what a model does with text it has read is outside this server. Set the connector's writing tools to ask first.
-- The function's address being public. It is meant to be; the key, or the Access assertion, is the gate.
+- The function's address being public. It is meant to be; the key, the Access assertion or the Cognito token is the gate.
 - A vulnerability in a deployment that changed the code or the example Terraform. Report it if the unchanged version has it too.

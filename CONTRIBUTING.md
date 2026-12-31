@@ -15,7 +15,7 @@ Will not be merged:
 - **Anything that sends mail**, or that moves, flags or deletes a message. Reading and drafting is the design, not a missing feature. The reason is in [How it is protected](README.md#how-it-is-protected).
 - Anything that logs a header, an argument, an event or a message.
 - A way to sign in with the Apple Account password instead of an app-specific one.
-- A second way in beside the one that is configured. A server is opened by its key or by Cloudflare Access, never by either.
+- A second way in beside the one that is configured. A server is opened by its key, by Cloudflare Access or by Amazon Cognito, never by more than one.
 - **Multi-tenancy, or anything that turns this into a hosted service.** It is one person's server on their own account by design: it should never hold anyone else's Apple credentials. Apple offers no OAuth for iCloud calendars or mail, so a hosted version would have to store app-specific passwords for strangers.
 
 For anything else that changes what a tool does or adds a tool, open an issue first. A tool's name and parameters are the public interface: a change that breaks them needs a major version.
