@@ -26,6 +26,7 @@ use crate::{
     access::Access,
     auth::{Door, Gate},
     caldav::{CalDav, CalDavError},
+    cognito::Cognito,
     config::{Config, Secrets, SignIn},
     mail::Mail,
     mcp::{CalendarServer, State},
@@ -63,7 +64,9 @@ pub fn app(config: &Config, secrets: Arc<Secrets>, public: bool) -> Result<Route
         SignIn::Access(access) => Door::Access(Box::new(
             Access::new(access.clone()).map_err(|e| CalDavError::Network(e.to_string()))?,
         )),
-        SignIn::Cognito(_) => todo!("Task 4"),
+        SignIn::Cognito(cognito) => Door::Cognito(Box::new(
+            Cognito::new(cognito.clone()).map_err(|e| CalDavError::Network(e.to_string()))?,
+        )),
         SignIn::Key => Door::Key(secrets),
     };
     let gate = Arc::new(Gate {
