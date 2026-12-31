@@ -102,6 +102,19 @@ resource "aws_cognito_user_pool_client" "claude" {
   prevent_user_existence_errors = "ENABLED"
 }
 
+# Names this server's URL as something the pool issues tokens for. Claude sends
+# the URL as `resource`. Cognito's sign-in page takes any URL there, but its
+# token endpoint then answers invalid_grant unless the URL is registered here.
+# It has to be exactly the URL in Claude. No scope: the client asks for openid
+# only, and the token's aud is what the function checks.
+resource "aws_cognito_resource_server" "mcp" {
+  count = local.cognito ? 1 : 0
+
+  user_pool_id = aws_cognito_user_pool.this[0].id
+  name         = var.name
+  identifier   = "${aws_lambda_function_url.this.function_url}mcp"
+}
+
 # Managed login shows no page for a client that has no style.
 resource "aws_cognito_managed_login_branding" "claude" {
   count = local.cognito ? 1 : 0

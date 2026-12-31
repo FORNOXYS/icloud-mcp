@@ -25,10 +25,10 @@ flowchart LR
 | `api-key` parameter | 64 random characters, written without entering the plan or the state. |
 | Deploy role | Only with `github_repository` set. Trusts that repository's `v*` tags; may replace this function's code and nothing else. |
 | GitHub OIDC provider | Only with `github_repository` set and no `github_oidc_provider_arn` given. |
-| Cognito user pool, its domain, client and login style | Only with `cognito_email` and `cognito_domain_prefix` set. No sign-up and no password reset by email. |
+| Cognito user pool, its domain, client, login style and resource server | Only with `cognito_email` and `cognito_domain_prefix` set. No sign-up and no password reset by email. |
 | Cognito user | The same condition. The one person let in. |
 
-Seven resources to deploy by hand, ten with a repository and a new provider. Cognito adds five.
+Seven resources to deploy by hand, ten with a repository and a new provider. Cognito adds six.
 
 It costs nothing to speak of. One person's use stays inside Lambda's free tier, standard parameters are free, and the logs are a few kilobytes a day.
 
