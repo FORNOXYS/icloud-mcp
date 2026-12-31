@@ -60,6 +60,7 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`), which Cl
 The Function URL is public, because Claude does not sign its requests with AWS credentials. Everything else follows from that.
 
 - **One key guards every route.** A request must carry it as `x-api-key`, or as `Authorization: Bearer`. Without it the answer is an empty 401. The comparison takes the same time whatever the key.
+- **Or Cloudflare Access does, and then the key opens nothing.** See [Signing in with Cloudflare Access](#signing-in-with-cloudflare-access). In a Claude Team or Enterprise organization, use this one: a connector there belongs to the organization, and one that uses a key gives every member your calendars and mail.
 - **Four secrets, all in SSM Parameter Store** as `SecureString`: the key, the Apple ID, the iCloud Mail address, and an app-specific password. The function's role can read those four parameters and nothing else. None is an environment variable.
 - **An app-specific password, never the Apple Account password.** It can be revoked alone at account.apple.com.
 - **The password goes only to iCloud.** Discovery follows the addresses iCloud returns, and a host that is not under `icloud.com` over HTTPS is refused. IMAP is TLS to one fixed host, checked against root certificates compiled into the binary.
@@ -70,6 +71,32 @@ The Function URL is public, because Claude does not sign its requests with AWS c
 - **Reserved concurrency caps the bill** if the address is ever found and hammered, in an account whose Lambda quota allows a reservation. A new account's quota of 10 does not, and is then the cap itself.
 
 `ALLOWED_SOURCE_CIDRS` can also limit callers to [Anthropic's published addresses](https://platform.claude.com/docs/en/api/ip-addresses). It is off by default: with it on, a test from a workstation is refused too.
+
+## Signing in with Cloudflare Access
+
+With a key, whoever can use the connector is you. With [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front, each person signs in as themselves and only one address is let in.
+
+```mermaid
+flowchart LR
+    claude["Claude"] -->|"OAuth"| access["Cloudflare Access<br>Managed OAuth"]
+    access -->|"Cf-Access-Jwt-Assertion"| proxy["your proxy,<br>for example a Worker"]
+    proxy -->|"the same header"| fn["this server"]
+```
+
+Set all three, or none. With only some of them the server refuses to start.
+
+| Variable | Meaning |
+|---|---|
+| `ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com`. The signing keys are read from there. |
+| `ACCESS_AUD` | The Access application's audience tag. |
+| `ACCESS_EMAIL` | The one address that is let in. |
+
+- **The function URL stays public, so nothing is taken on trust.** The server checks the assertion's signature, issuer, audience, dates and address on every request. A request that goes around Access has no valid assertion and gets a 401.
+- **The API key is neither read nor accepted.** Its parameter can be deleted.
+- **If Cloudflare's keys cannot be read the answer is 503**, not 401, so that an outage does not look like a sign-in that has ended.
+- **Leave `ALLOWED_SOURCE_CIDRS` off.** Requests now come from the proxy and not from Claude.
+
+You bring the Access application and the proxy. In the application, turn on [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) and allow the redirect address `https://claude.ai/api/mcp/auth_callback`. The proxy has to pass `Cf-Access-Jwt-Assertion` on unchanged. The Terraform in `examples/terraform` sets up the key and not this.
 
 ## Running it locally
 
@@ -134,7 +161,8 @@ Versions follow [Semantic Versioning](https://semver.org). [VERSIONING.md](VERSI
 | "iCloud refused the Apple ID or its app-specific password" | The Apple Account password was changed, which revokes every app-specific password. | Make a new one and store it: step 3 of the [example](examples/terraform#use-it). The function picks it up on the next call. |
 | "the Apple credentials are not in place yet" | The Apple ID and password have not been stored. | Store them: step 3 of the [example](examples/terraform#use-it). |
 | "iCloud Mail refused the sign-in", while the calendar works | The iCloud Mail address is missing or wrong. | Store it: step 4 of the [example](examples/terraform#use-it). |
-| The connector cannot connect at all | The key in Claude does not match the one in Parameter Store. | Remove the connector and add it again with the current key. |
+| The connector cannot connect at all, with a key | The key in Claude does not match the one in Parameter Store. | Remove the connector and add it again with the current key. |
+| The connector cannot connect at all, with Access | The log says why: `no_assertion` means the proxy did not pass the header on, `bad_assertion` that the audience tag, team or address does not match, `access_keys_unavailable` that Cloudflare could not be reached. | Compare the three `ACCESS_` settings with the Access application. |
 
 Changing the key means raising `api_key_version` in the Terraform configuration, then removing and re-adding the connector: Claude does not let a connector's sign-in settings be edited.
 
@@ -148,6 +176,7 @@ Changing the key means raising `api_key_version` in the Terraform configuration,
 | `CALDAV_URL` | `https://caldav.icloud.com/` | The CalDAV server. |
 | `IMAP_URL` | `imaps://imap.mail.me.com:993` | The IMAP server. `imap://` is accepted for a loopback address only. |
 | `ALLOWED_SOURCE_CIDRS` | unset | Comma-separated CIDRs. Set, any other source address gets a 403. Works on Lambda only. |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCESS_EMAIL` | unset | Sign in through Cloudflare Access instead of with a key. All three or none: [Signing in with Cloudflare Access](#signing-in-with-cloudflare-access). |
 | `LOG_FILTER` | `warn,icloud_mcp=info` | A `tracing` filter. Do not turn on `rmcp=trace` in production: it logs whole requests. |
 | `PORT` | `8787` | The local port. Ignored on Lambda. |
 
@@ -161,7 +190,8 @@ Changing the key means raising `api_key_version` in the Terraform configuration,
 | `src/event.rs` | Reading an event, expanding a repeating one, building and editing. |
 | `src/ical.rs` | iCalendar at the level of lines, so an edit keeps what it does not understand. |
 | `src/time.rs` | Dates, zones, and `VTIMEZONE`. |
-| `src/auth.rs` | The key check. |
+| `src/auth.rs` | The gate: a key, or Access. |
+| `src/access.rs` | Checking a Cloudflare Access assertion. |
 | `src/config.rs` | Settings and secrets. |
 | `examples/terraform` | The infrastructure: one function, its URL, roles and key. |
 | `.github/workflows` | `ci.yml` checks and builds; `release.yml` deploys and publishes a version tag. |

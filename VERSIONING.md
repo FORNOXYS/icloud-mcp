@@ -24,8 +24,8 @@ A version number is a promise about an interface. This server has two kinds of u
 **To a person who deploys it:**
 
 - the settings in the [Settings](README.md#settings) table: their names, defaults and meanings
-- the Parameter Store names under the prefix: `api-key`, `apple-id`, `app-password`, `mail-address`
-- how a request is authenticated: the `x-api-key` header
+- the Parameter Store names under the prefix: `api-key` (not with Access), `apple-id`, `app-password`, `mail-address`
+- how a request is authenticated: the `x-api-key` header, or the `Cf-Access-Jwt-Assertion` header when the `ACCESS_` settings are set
 - what the function needs from its AWS account: the permissions and resources in [`examples/terraform`](examples/terraform)
 
 Not part of either, and free to change in any release: the wording of tool descriptions and error messages, log lines, the layout of the source, dependencies, and the example Terraform's own variable names.
@@ -63,6 +63,8 @@ curl -s "$MCP_URL" -H "x-api-key: $MCP_API_KEY" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}'
 ```
+
+With Access on there is no key to send, so ask Claude instead, or compare the function's `CodeSha256` with the release.
 
 The MCP protocol version in that exchange is a different thing: it is the version of the protocol both sides speak, not of this server.
 

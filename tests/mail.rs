@@ -481,6 +481,7 @@ impl Harness {
             caldav_url: "http://127.0.0.1:9/".parse().unwrap(),
             imap: ImapEndpoint::parse(&format!("imap://127.0.0.1:{port}")).unwrap(),
             allowed_sources: Vec::new(),
+            access: None,
         };
         let secrets = Secrets::fixed(KEY, APPLE_ID, password)
             .unwrap()
