@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use jsonwebtoken::{Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, errors::ErrorKind};
 use reqwest::Url;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
@@ -89,6 +89,19 @@ pub fn validation(issuer: &str, audience: &str) -> Validation {
     validation
 }
 
+/// Why a token was refused, for the log. One of these words and never the
+/// error's own text, which can quote what the token says.
+fn why(error: &ErrorKind) -> &'static str {
+    match error {
+        ErrorKind::MissingRequiredClaim(name) if name == "aud" => "no_aud",
+        ErrorKind::InvalidAudience => "wrong_aud",
+        ErrorKind::InvalidIssuer => "wrong_iss",
+        ErrorKind::ExpiredSignature => "expired",
+        ErrorKind::InvalidSignature => "wrong_signature",
+        _ => "malformed",
+    }
+}
+
 impl KeySet {
     pub fn new(url: Url) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
@@ -121,7 +134,10 @@ impl KeySet {
         let key = self.key(&header.kid.ok_or(Refusal::Invalid)?).await?;
         jsonwebtoken::decode::<C>(token, &key, validation)
             .map(|token| token.claims)
-            .map_err(|_| Refusal::Invalid)
+            .map_err(|error| {
+                tracing::warn!(reason = why(error.kind()), "token not accepted");
+                Refusal::Invalid
+            })
     }
 
     async fn key(&self, id: &str) -> Result<DecodingKey, Refusal> {
@@ -285,6 +301,39 @@ pub(crate) mod testing {
 
         pub fn reads(&self) -> usize {
             self.reads.load(Ordering::SeqCst)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{
+        testing::{FIRST, Publisher, SECOND, now, sign, with},
+        *,
+    };
+
+    /// The log is all there is to go by when a sign-in succeeds and the token
+    /// is then refused, so it has to tell these apart.
+    #[tokio::test]
+    async fn the_reason_for_a_refusal_is_told_apart() {
+        let publisher = Publisher::start("/keys").await;
+        let url = format!("{}/keys", publisher.origin).parse().unwrap();
+        let keys = KeySet::new(url).unwrap();
+        let validation = validation(&publisher.origin, "here");
+        let good = json!({"iss": publisher.origin, "aud": "here", "exp": now() + 300});
+        for (key, changes, expected) in [
+            (&FIRST, json!({"aud": null}), "no_aud"),
+            (&FIRST, json!({"aud": "secret-value"}), "wrong_aud"),
+            (&FIRST, json!({"iss": "secret-value"}), "wrong_iss"),
+            (&FIRST, json!({"exp": now() - 120}), "expired"),
+            (&SECOND, json!({}), "wrong_signature"),
+        ] {
+            let token = sign("first", key, &with(good.clone(), changes));
+            let key = keys.key("first").await.unwrap();
+            let error = jsonwebtoken::decode::<Value>(&token, &key, &validation).unwrap_err();
+            assert_eq!(why(error.kind()), expected);
         }
     }
 }

@@ -109,6 +109,8 @@ Needs Terraform 1.11 or later and credentials for the account.
 
 You sign in as yourself, with a passkey, and no key is pasted into Claude. What the server then checks is in [Signing in with Amazon Cognito](../../README.md#signing-in-with-amazon-cognito). It needs version 1.2.0 or later of the code.
 
+**If the function is already running with a key, deploy 1.2.0 first** (step 5 of [Use it](#use-it)), then add the two lines below and apply, and remove the old connector in Claude. An older version ignores the Cognito settings, so the key would go on opening it.
+
 1. Do steps 1 to 5 of [Use it](#use-it), with two more lines in `terraform.tfvars`. The prefix has to be one that nobody else in the Region has.
 
    ```hcl
@@ -118,7 +120,7 @@ You sign in as yourself, with a passkey, and no key is pasted into Claude. What 
 
    Cognito mails a temporary password to that address, good for seven days.
 
-2. Check the door. The first answer is 401 with a `www-authenticate` header, the second JSON with `code_challenge_methods_supported` in it.
+2. Check the door. The first answer is 401. The second is JSON with `code_challenge_methods_supported` in it, and is the one that shows Cognito is on. The 401 also has a `www-authenticate` header, which may arrive as `x-amzn-remapped-www-authenticate`; either is fine.
 
    ```bash
    URL=$(terraform output -raw mcp_url)
@@ -145,14 +147,14 @@ You sign in as yourself, with a passkey, and no key is pasted into Claude. What 
 
    Claude shows an error once the passkey is saved. That is expected: Claude did not start that sign-in. Disconnect the connector, connect it again, and use the passkey.
 
-The API key's parameter stays, and opens nothing. To go back to it, remove the two lines, apply, and add the connector again with the key.
+The API key's parameter stays, and opens nothing. To go back to it, remove the two lines, apply, and add the connector again with the key. That deletes the user pool, and the user and the passkey with it: turning Cognito on again later starts from step 1, with a new client ID.
 
 ## Changing things later
 
 | To | Do |
 |---|---|
 | Rotate the API key | Raise `api_key_version`, apply, then remove the connector in Claude and add it again with the new key. |
-| Replace the app-specific password | Repeat step 3. The function picks it up on its next call. |
+| Replace the app-specific password | Repeat step 3 of [Use it](#use-it). The function picks it up on its next call. |
 | Refuse every caller but Anthropic | Set `allowed_source_cidrs` to [the ranges Anthropic publishes](https://platform.claude.com/docs/en/api/ip-addresses) and apply. Update it when they change. |
 | Cap concurrency | Nothing, if `reserved_concurrency` in the outputs is already 5. If it is -1, the account's Lambda quota is too low to reserve any; ask AWS to raise it past 105 and apply again. |
 | Lost the passkey and the password | Set a new password with the commands below the table, then sign in and add a passkey again. |

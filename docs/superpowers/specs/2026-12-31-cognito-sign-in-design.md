@@ -65,4 +65,5 @@ The owner signs in through Cloudflare Access today, or can: Claude â†’ Access â†
 ## Not verified
 
 - That Claude and Cognito complete a real sign-in and refresh with this. It is the main risk, so it is tried on a separate test function before the real one is switched.
-- That a token carries `aud` when `openid` is the only scope. AWS's pages say that any https URL can be given as `resource`, that it needs managed login, and that a refreshed token keeps its `aud`; their one example also asks for a custom scope, and they do not say whether that is needed. If it is, `bad_token` right after a good sign-in is how it shows.
+- That a token carries `aud` when `openid` is the only scope. AWS's pages say that any https URL can be given as `resource`, that it needs managed login, and that a refreshed token keeps its `aud`; their one example also asks for a custom scope, and they do not say whether that is needed. If it is, `bad_token` right after a good sign-in is how it shows, with `no_aud` in the log.
+- That `WWW-Authenticate` leaves a Function URL under its own name. It has been reported to arrive as `x-amzn-remapped-www-authenticate`. Claude's documentation says that it then tries the two well-known paths, which are both served.

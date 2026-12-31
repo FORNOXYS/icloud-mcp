@@ -35,7 +35,9 @@ struct Claims {
 }
 
 /// Where the protected resource metadata is: for `/mcp`, as RFC 9728 builds
-/// the path, and at the root, which clients try as well.
+/// the path, and at the root. Neither is spare: a Function URL has been
+/// reported to rename `WWW-Authenticate` on the way out, and Claude then finds
+/// the document by trying these two paths.
 const RESOURCE_METADATA: &str = "/.well-known/oauth-protected-resource/mcp";
 const RESOURCE_METADATA_AT_ROOT: &str = "/.well-known/oauth-protected-resource";
 const SERVER_METADATA: &str = "/.well-known/oauth-authorization-server";
@@ -68,10 +70,17 @@ impl Cognito {
     pub async fn verify(&self, token: &str, resource: &str) -> Result<(), Refusal> {
         let validation = jwt::validation(&self.config.issuer, resource);
         let claims: Claims = self.keys.claims(token, &validation).await?;
-        let accepted = claims.token_use == "access"
-            && claims.client_id == self.config.client_id
-            && claims.sub == self.config.sub;
-        accepted.then_some(()).ok_or(Refusal::Invalid)
+        let reason = if claims.token_use != "access" {
+            "wrong_token_use"
+        } else if claims.client_id != self.config.client_id {
+            "wrong_client_id"
+        } else if claims.sub != self.config.sub {
+            "wrong_sub"
+        } else {
+            return Ok(());
+        };
+        tracing::warn!(reason, "token not accepted");
+        Err(Refusal::Invalid)
     }
 
     /// The public document at `path`, if there is one. `origin` is this
