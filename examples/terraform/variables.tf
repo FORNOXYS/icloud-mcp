@@ -55,3 +55,25 @@ variable "github_oidc_provider_arn" {
   type        = string
   default     = null
 }
+
+variable "cognito_email" {
+  description = "Set together with cognito_domain_prefix to sign in with Amazon Cognito instead of with the API key. The address of the one person let in."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = (var.cognito_email == null) == (var.cognito_domain_prefix == null)
+    error_message = "Set cognito_email and cognito_domain_prefix together, or neither."
+  }
+}
+
+variable "cognito_domain_prefix" {
+  description = "The first part of the sign-in page's address, <prefix>.auth.<region>.amazoncognito.com. Unique in the Region across all AWS accounts."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.cognito_domain_prefix == null || can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.cognito_domain_prefix))
+    error_message = "Lower-case letters, digits and hyphens, at most 63, with no hyphen at either end."
+  }
+}

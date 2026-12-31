@@ -12,3 +12,9 @@ default_timezone = "Asia/Taipei"
 # Anthropic's published ranges, to refuse every other caller.
 # See https://platform.claude.com/docs/en/api/ip-addresses for the current list.
 # allowed_source_cidrs = ["160.79.104.0/21"]
+
+# To sign in with Amazon Cognito instead of with the API key: your email
+# address, and a prefix for the sign-in page that nobody else in the Region
+# has. Set both or neither.
+# cognito_email         = "me@example.com"
+# cognito_domain_prefix = "icloud-mcp-example"
