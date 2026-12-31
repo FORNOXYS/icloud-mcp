@@ -27,8 +27,10 @@ resource "aws_cognito_user_pool" "this" {
     allowed_first_auth_factors = ["PASSWORD", "WEB_AUTHN"]
   }
 
+  # No relying_party_id: Cognito then uses the pool's own domain, which is
+  # what a passkey should be bound to. Naming it here fails the first apply,
+  # because the domain is only created after the pool.
   web_authn_configuration {
-    relying_party_id  = local.cognito_domain
     user_verification = "required"
   }
 
