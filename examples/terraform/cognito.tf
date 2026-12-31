@@ -27,8 +27,10 @@ resource "aws_cognito_user_pool" "this" {
     allowed_first_auth_factors = ["PASSWORD", "WEB_AUTHN"]
   }
 
+  # No relying_party_id: Cognito then uses the pool's own domain, which is
+  # what a passkey should be bound to. Naming it here fails the first apply,
+  # because the domain is only created after the pool.
   web_authn_configuration {
-    relying_party_id  = local.cognito_domain
     user_verification = "required"
   }
 
@@ -98,6 +100,19 @@ resource "aws_cognito_user_pool_client" "claude" {
 
   enable_token_revocation       = true
   prevent_user_existence_errors = "ENABLED"
+}
+
+# Names this server's URL as something the pool issues tokens for. Claude sends
+# the URL as `resource`. Cognito's sign-in page takes any URL there, but its
+# token endpoint then answers invalid_grant unless the URL is registered here.
+# It has to be exactly the URL in Claude. No scope: the client asks for openid
+# only, and the token's aud is what the function checks.
+resource "aws_cognito_resource_server" "mcp" {
+  count = local.cognito ? 1 : 0
+
+  user_pool_id = aws_cognito_user_pool.this[0].id
+  name         = var.name
+  identifier   = "${aws_lambda_function_url.this.function_url}mcp"
 }
 
 # Managed login shows no page for a client that has no style.

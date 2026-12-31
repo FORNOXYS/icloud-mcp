@@ -116,7 +116,7 @@ Set all four, or none. With only some of them, or with the `ACCESS_` settings as
 |---|---|
 | `COGNITO_USER_POOL_ID` | `<region>_<id>`. The signing keys are read from this pool. |
 | `COGNITO_DOMAIN` | `<prefix>.auth.<region>.amazoncognito.com`, the host of the sign-in page. A custom domain is not supported. |
-| `COGNITO_CLIENT_ID` | The app client made for Claude. A public client, with no secret. |
+| `COGNITO_CLIENT_ID` | The app client made for Claude. A public client, with no secret. The pool also needs a resource server whose identifier is this server's URL, or signing in ends in `invalid_grant`. |
 | `COGNITO_SUB` | The `sub` of the one user that is let in. |
 
 - **Only the owner's own token for this server is accepted.** On every request the server checks the signature, the pool, the dates, that it is an access token, that it was given to Claude's client, that it is for the owner, and that its audience is this server's URL. It is read from `Authorization: Bearer` and nowhere else.
