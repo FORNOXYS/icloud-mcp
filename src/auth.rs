@@ -21,8 +21,9 @@ use lambda_http::request::RequestContext;
 use subtle::ConstantTimeEq;
 
 use crate::{
-    access::{self, Access, Refusal},
+    access::{self, Access},
     config::Secrets,
+    jwt::Refusal,
 };
 
 pub enum Door {

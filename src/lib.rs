@@ -8,6 +8,7 @@ pub mod caldav;
 pub mod config;
 pub mod event;
 pub mod ical;
+pub mod jwt;
 pub mod mail;
 pub mod mcp;
 pub mod time;
