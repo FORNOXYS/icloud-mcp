@@ -22,3 +22,18 @@ output "reserved_concurrency" {
   description = "The function's own cap, or -1 when the account quota is too low to reserve any."
   value       = aws_lambda_function.this.reserved_concurrent_executions
 }
+
+output "cognito_client_id" {
+  description = "What goes in the OAuth client ID field of the connector in Claude. Not a secret. Null when Cognito is off."
+  value       = local.cognito ? aws_cognito_user_pool_client.claude[0].id : null
+}
+
+output "cognito_domain" {
+  description = "The host of the sign-in page. Null when Cognito is off."
+  value       = local.cognito_domain
+}
+
+output "cognito_user_pool_id" {
+  description = "For the aws cognito-idp commands in README.md. Null when Cognito is off."
+  value       = local.cognito ? aws_cognito_user_pool.this[0].id : null
+}

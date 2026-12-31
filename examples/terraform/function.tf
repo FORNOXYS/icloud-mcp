@@ -2,7 +2,8 @@
 # client and an IMAP client on the other, and no storage between them. There
 # is no VPC, because it reaches nothing private.
 #
-#   Claude --> Anthropic's cloud --HTTPS, x-api-key--> Function URL --> function
+#   Claude --> Anthropic's cloud --HTTPS, a key or a token--> Function URL
+#          --> function
 #          --CalDAV, app-specific password--> caldav.icloud.com
 #          --IMAP over TLS, same password---> imap.mail.me.com
 
@@ -83,6 +84,12 @@ resource "aws_lambda_function" "this" {
       length(var.allowed_source_cidrs) > 0 ? {
         ALLOWED_SOURCE_CIDRS = join(",", var.allowed_source_cidrs)
       } : {},
+      local.cognito ? {
+        COGNITO_USER_POOL_ID = aws_cognito_user_pool.this[0].id
+        COGNITO_DOMAIN       = local.cognito_domain
+        COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.claude[0].id
+        COGNITO_SUB          = aws_cognito_user.owner[0].sub
+      } : {},
     )
   }
 
@@ -104,7 +111,7 @@ resource "aws_lambda_function" "this" {
 
 # Public, with no IAM authorisation: Claude's connector cannot sign a request
 # with SigV4. The gate is in the function, which answers 401 to any request
-# without its key.
+# without its key or, with Cognito on, without the owner's token.
 resource "aws_lambda_function_url" "this" {
   function_name      = aws_lambda_function.this.function_name
   authorization_type = "NONE"

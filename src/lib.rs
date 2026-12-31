@@ -5,9 +5,11 @@
 pub mod access;
 pub mod auth;
 pub mod caldav;
+pub mod cognito;
 pub mod config;
 pub mod event;
 pub mod ical;
+pub mod jwt;
 pub mod mail;
 pub mod mcp;
 pub mod time;
@@ -24,7 +26,8 @@ use crate::{
     access::Access,
     auth::{Door, Gate},
     caldav::{CalDav, CalDavError},
-    config::{Config, Secrets},
+    cognito::Cognito,
+    config::{Config, Secrets, SignIn},
     mail::Mail,
     mcp::{CalendarServer, State},
 };
@@ -57,11 +60,14 @@ pub fn app(config: &Config, secrets: Arc<Secrets>, public: bool) -> Result<Route
         transport,
     );
 
-    let door = match &config.access {
-        Some(access) => Door::Access(Box::new(
+    let door = match &config.sign_in {
+        SignIn::Access(access) => Door::Access(Box::new(
             Access::new(access.clone()).map_err(|e| CalDavError::Network(e.to_string()))?,
         )),
-        None => Door::Key(secrets),
+        SignIn::Cognito(cognito) => Door::Cognito(Box::new(
+            Cognito::new(cognito.clone()).map_err(|e| CalDavError::Network(e.to_string()))?,
+        )),
+        SignIn::Key => Door::Key(secrets),
     };
     let gate = Arc::new(Gate {
         door,

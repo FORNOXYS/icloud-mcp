@@ -2,6 +2,8 @@
 
 Everything the server needs in an AWS account, as one Terraform configuration with no modules and no backend. It is the configuration the author's own instance runs on, with the parts that belonged to one organisation taken out.
 
+By default Claude signs in with an API key. [Sign in with Cognito instead of the key](#sign-in-with-cognito-instead-of-the-key) has the other way.
+
 ```mermaid
 flowchart LR
     claude["Claude"] -->|"HTTPS, x-api-key"| url["Function URL"]
@@ -17,14 +19,16 @@ flowchart LR
 | Resource | Notes |
 |---|---|
 | Lambda function | `provided.al2023`, arm64, 256 MB, 30 s. Created with a placeholder that fails until code is deployed. |
-| Function URL | Public, no IAM authorisation. The function itself refuses a request without the key. |
+| Function URL | Public, no IAM authorisation. The function itself refuses a request without the key, or with Cognito on, without the owner's token. |
 | Log group | 30 days. One line per tool call, no content. |
 | Execution role | May write its own logs and read its own four parameters by name. |
 | `api-key` parameter | 64 random characters, written without entering the plan or the state. |
 | Deploy role | Only with `github_repository` set. Trusts that repository's `v*` tags; may replace this function's code and nothing else. |
 | GitHub OIDC provider | Only with `github_repository` set and no `github_oidc_provider_arn` given. |
+| Cognito user pool, its domain, client and login style | Only with `cognito_email` and `cognito_domain_prefix` set. No sign-up and no password reset by email. |
+| Cognito user | The same condition. The one person let in. |
 
-Seven resources to deploy by hand, ten with a repository and a new provider.
+Seven resources to deploy by hand, ten with a repository and a new provider. Cognito adds five.
 
 It costs nothing to speak of. One person's use stays inside Lambda's free tier, standard parameters are free, and the logs are a few kilobytes a day.
 
@@ -101,15 +105,68 @@ Needs Terraform 1.11 or later and credentials for the account.
 
    Then set `update_event` and `delete_event` to always ask under the connector's tool permissions.
 
+## Sign in with Cognito instead of the key
+
+You sign in as yourself, with a passkey, and no key is pasted into Claude. What the server then checks is in [Signing in with Amazon Cognito](../../README.md#signing-in-with-amazon-cognito). It needs version 1.2.0 or later of the code.
+
+**If the function is already running with a key, deploy 1.2.0 first** (step 5 of [Use it](#use-it)), then add the two lines below and apply, and remove the old connector in Claude. An older version ignores the Cognito settings, so the key would go on opening it.
+
+1. Do steps 1 to 5 of [Use it](#use-it), with two more lines in `terraform.tfvars`. The prefix has to be one that nobody else in the Region has.
+
+   ```hcl
+   cognito_email         = "me@example.com"
+   cognito_domain_prefix = "icloud-mcp-example"
+   ```
+
+   Cognito mails a temporary password to that address, good for seven days.
+
+2. Check the door. The first answer is 401. The second is JSON with `code_challenge_methods_supported` in it, and is the one that shows Cognito is on. The 401 also has a `www-authenticate` header, which may arrive as `x-amzn-remapped-www-authenticate`; either is fine.
+
+   ```bash
+   URL=$(terraform output -raw mcp_url)
+   curl -si -X POST "$URL" | head -n 20
+   curl -s "${URL%/mcp}/.well-known/oauth-authorization-server"
+   ```
+
+3. Add the connector in Claude: Customize → Connectors → Add custom connector.
+
+   | Field | Value |
+   |---|---|
+   | URL | `terraform output -raw mcp_url`, exactly |
+   | Sign-in method | OAuth |
+   | OAuth client ID | `terraform output -raw cognito_client_id` |
+   | OAuth client secret | leave empty |
+
+   Connect, sign in with the temporary password, and set a new one of at least 20 characters. Then set `update_event` and `delete_event` to always ask under the connector's tool permissions.
+
+4. Add a passkey, within an hour of signing in and in the same browser. This prints the address to open:
+
+   ```bash
+   echo "https://$(terraform output -raw cognito_domain)/passkeys/add?client_id=$(terraform output -raw cognito_client_id)&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback"
+   ```
+
+   Claude shows an error once the passkey is saved. That is expected: Claude did not start that sign-in. Disconnect the connector, connect it again, and use the passkey.
+
+The API key's parameter stays, and opens nothing. To go back to it, remove the two lines, apply, and add the connector again with the key. That deletes the user pool, and the user and the passkey with it: turning Cognito on again later starts from step 1, with a new client ID.
+
 ## Changing things later
 
 | To | Do |
 |---|---|
 | Rotate the API key | Raise `api_key_version`, apply, then remove the connector in Claude and add it again with the new key. |
-| Replace the app-specific password | Repeat step 3. The function picks it up on its next call. |
+| Replace the app-specific password | Repeat step 3 of [Use it](#use-it). The function picks it up on its next call. |
 | Refuse every caller but Anthropic | Set `allowed_source_cidrs` to [the ranges Anthropic publishes](https://platform.claude.com/docs/en/api/ip-addresses) and apply. Update it when they change. |
 | Cap concurrency | Nothing, if `reserved_concurrency` in the outputs is already 5. If it is -1, the account's Lambda quota is too low to reserve any; ask AWS to raise it past 105 and apply again. |
+| Lost the passkey and the password | Set a new password with the commands below the table, then sign in and add a passkey again. |
 | Remove it all | `terraform destroy`, then delete the three parameters you stored by hand. |
+
+A new Cognito password. `<cognito_email>` is the address in `terraform.tfvars`, and the `read` line is for bash:
+
+```bash
+read -rsp 'New password, 20 characters or more: ' PW
+aws cognito-idp admin-set-user-password --permanent --user-pool-id "$(terraform output -raw cognito_user_pool_id)" --username "<cognito_email>" --password "$PW"
+unset PW
+```
 
 ## What to know before relying on it
 

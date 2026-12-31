@@ -17,7 +17,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use icloud_mcp::config::{Config, ImapEndpoint, Secrets};
+use icloud_mcp::config::{Config, ImapEndpoint, Secrets, SignIn};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -198,7 +198,7 @@ impl Harness {
             // Nothing listens here: these tests never touch mail.
             imap: ImapEndpoint::parse("imap://127.0.0.1:9").unwrap(),
             allowed_sources: allowed_sources.iter().map(|s| s.parse().unwrap()).collect(),
-            access: None,
+            sign_in: SignIn::Key,
         };
         let secrets = Arc::new(Secrets::fixed(KEY, USER, PASSWORD).unwrap());
         Self {

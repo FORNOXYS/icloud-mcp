@@ -1,6 +1,6 @@
 use std::{env, sync::Arc};
 
-use icloud_mcp::config::{Config, Secrets};
+use icloud_mcp::config::{Config, Secrets, SignIn};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     let config = Config::from_env()?;
-    let secrets = Arc::new(Secrets::load(config.access.is_none()).await?);
+    let secrets = Arc::new(Secrets::load(matches!(config.sign_in, SignIn::Key)).await?);
     let app = icloud_mcp::app(&config, secrets, on_lambda)?;
 
     if on_lambda {
